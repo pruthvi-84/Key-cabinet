@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Key Cabinet Admin</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<style>
+:root{--bg:#e9eeec;--card:#fff;--ink:#16302b;--mute:#5d716c;--line:#cfd9d6;--brand:#0f5c4d;--warn:#b4410f}
+@media(prefers-color-scheme:dark){:root{--bg:#10201d;--card:#183029;--ink:#e6f0ed;--mute:#9bb2ac;--line:#2b4a42;--brand:#5fd1b5;--warn:#f08a5d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:14px}
+h1{font-size:1.3rem;margin:6px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
+input{width:100%;padding:10px;margin:5px 0;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
+button{padding:9px 14px;border:0;border-radius:8px;background:var(--brand);color:var(--bg);font:inherit;font-weight:600;cursor:pointer}
+.tabs{display:flex;gap:6px;margin:8px 0}
+.tabs button{background:transparent;color:var(--ink);border:1px solid var(--line);flex:1}
+.tabs button.on{background:var(--brand);color:var(--bg)}
+.row{padding:9px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.t{font-size:.8rem;color:var(--mute)}
+.alert{color:var(--warn);font-weight:700}
+.hide{display:none}
+#msg{min-height:1.2em;color:var(--warn)}
+</style>
+</head>
+<body>
+<main>
+<h1>Key Cabinet Admin</h1>
+<div id="msg"></div>
+<section id="login" class="card hide">
+  <input id="email" type="email" placeholder="Email" autocomplete="email">
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+  <button id="go">Log in</button>
+</section>
+<section id="app" class="hide">
+  <div class="tabs"><button data-t="alerts" class="on">Alerts</button><button data-t="activity">Activity</button><button data-t="people">People</button></div>
+  <div class="card" id="list"></div>
+</section>
+</main>
+<script>
+// ===== FILL THESE IN (same two values as the main page) =====
+const SUPABASE_URL = "https://vghjfnglzyhsuqnasqtk.supabase.co";
+const SUPABASE_ANON_KEY = "";
+// ============================================================
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let tab = "alerts", timer = null;
+const say = t => $("msg").textContent = t || "";
+const when = s => new Date(s).toLocaleString();
+const label = e => ({key_taken:"Key taken",key_returned:"Key returned",code_redeemed:"Door unlocked",ALERT_no_session:"ALERT: key moved while locked"}[e] || e);
+
+async function load(){
+  let q;
+  if(tab==="people") q = await db.from("admin_people").select("*").order("name");
+  else if(tab==="alerts") q = await db.from("admin_alerts").select("*").order("at",{ascending:false});
+  else q = await db.from("admin_activity").select("*").order("at",{ascending:false});
+  if(q.error) return say(q.error.message);
+  say("");
+  const d = q.data;
+  if(!d.length){ $("list").innerHTML = '<div class="t">Nothing to show.</div>'; return; }
+  $("list").innerHTML = d.map(r => tab==="people"
+    ? `<div class="row"><b>${esc(r.name)}</b> <span class="t">${esc(r.role)}</span><div class="t">${esc(r.department)} · ${esc(r.phone)} · ${esc(r.email)}</div></div>`
+    : `<div class="row"><span class="${String(r.event).startsWith("ALERT")?"alert":""}">${esc(label(r.event))}</span>${r.key_number?` · Key ${esc(r.key_number)}`:""}
+       <div class="t">${esc(when(r.at))}${r.name?` · ${esc(r.name)} · ${esc(r.phone)}`:""}</div></div>`).join("");
+}
+
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  tab = b.dataset.t;
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x===b));
+  load();
+});
+
+$("go").onclick = async () => {
+  const r = await db.auth.signInWithPassword({email:$("email").value.trim(), password:$("pass").value});
+  if(r.error) return say(r.error.message);
+  start();
+};
+
+async function start(){
+  const { data } = await db.auth.getSession();
+  if(!data.session){ $("login").classList.remove("hide"); return; }
+  const a = await db.rpc("is_admin");
+  if(a.error || a.data !== true){ $("login").classList.add("hide"); return say("This account is not an admin."); }
+  $("login").classList.add("hide"); $("app").classList.remove("hide");
+  load(); clearInterval(timer); timer = setInterval(load, 10000);
+}
+start();
+</script>
+</body>
+</html>
